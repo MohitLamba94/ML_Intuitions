@@ -1,6 +1,6 @@
 # DDPM, Rectified Flow, DDIM, and the Score Function
 
-This note builds up two generative recipes as **separate units** first — **DDPM** (denoising diffusion) and **Rectified Flow** — then covers **DDIM** briefly, and finally shows how the **score function** ties all of them together (with **Flow Matching** as the umbrella). The goal is to understand DDPM and Rectified Flow on their own terms, and *then* see why they are two dialects of one language.
+This note builds up two generative recipes as **separate units** first — **DDPM** (denoising diffusion) and **Rectified Flow** — then covers **DDIM**, and finally shows how the **score function** ties all of them together (with **Flow Matching** as the umbrella). The goal is to understand DDPM and Rectified Flow on their own terms, and *then* see why they are two dialects of one language.
 
 The unifying section follows the framing of the **MIT "Flow Matching and Diffusion Models" course** (see [Sources](#sources)); a companion note, `classifier-guidance-diffusion.md`, already introduces the score view and a short flow-vs-diffusion section that this note expands.
 
@@ -10,9 +10,46 @@ The unifying section follows the framing of the **MIT "Flow Matching and Diffusi
 
 - [Shared Setup and a Warning About Time](#shared-setup-and-a-warning-about-time)
 - [Part 1 — DDPM (Denoising Diffusion Probabilistic Models)](#part-1--ddpm-denoising-diffusion-probabilistic-models)
+  - [1.0 The picture first](#10-the-picture-first)
+  - [1.1 The forward process, one step at a time](#11-the-forward-process-one-step-at-a-time)
+  - [1.2 Jumping to any noise level in one shot](#12-jumping-to-any-noise-level-in-one-shot)
+  - [1.3 The reverse process: why it's hard, and why a Gaussian](#13-the-reverse-process-why-its-hard-and-why-a-gaussian)
+  - [1.4 What the network predicts, and why the variance is fixed](#14-what-the-network-predicts-and-why-the-variance-is-fixed)
+  - [1.5 Training: from likelihood, to ELBO, to "predict the noise"](#15-training-from-likelihood-to-elbo-to-predict-the-noise)
+  - [1.6 From a noise prediction to a denoising step](#16-from-a-noise-prediction-to-a-denoising-step)
+  - [1.7 Sampling, step by step](#17-sampling-step-by-step)
+  - [1.8 Recap, and a teaser](#18-recap-and-a-teaser)
 - [Part 2 — Rectified Flow](#part-2--rectified-flow)
-- [Part 3 — DDIM (Briefly)](#part-3--ddim-briefly)
+  - [2.0 The picture first, and the two DDPM pains it targets](#20-the-picture-first-and-the-two-ddpm-pains-it-targets)
+  - [2.1 The straight-line idea](#21-the-straight-line-idea)
+  - [2.2 Why the velocity must be learned](#22-why-the-velocity-must-be-learned)
+  - [2.3 Crossings, and why it is called "rectified"](#23-crossings-and-why-it-is-called-rectified)
+  - [2.4 Reflow: straighten the flow by re-pairing](#24-reflow-straighten-the-flow-by-re-pairing)
+  - [2.5 Sampling](#25-sampling)
+  - [2.6 Why editing and inversion are easy (the point diffusion buries)](#26-why-editing-and-inversion-are-easy-the-point-diffusion-buries)
+  - [2.7 Contrast recap, and what Part 4 will settle](#27-contrast-recap-and-what-part-4-will-settle)
+- [Part 3 — DDIM (Denoising Diffusion Implicit Models)](#part-3--ddim-denoising-diffusion-implicit-models)
+  - [3.0 The picture first: same network, a smarter sampler](#30-the-picture-first-same-network-a-smarter-sampler)
+  - [3.1 The key observation: training never saw the chain](#31-the-key-observation-training-never-saw-the-chain)
+  - [3.2 One DDIM step: predict the clean image, then re-noise](#32-one-ddim-step-predict-the-clean-image-then-re-noise)
+  - [3.3 A whole family of samplers, one noise dial](#33-a-whole-family-of-samplers-one-noise-dial)
+  - [3.4 "Just switch off DDPM's noise" is not DDIM](#34-just-switch-off-ddpms-noise-is-not-ddim)
+  - [3.5 Skipping steps: where the speed comes from](#35-skipping-steps-where-the-speed-comes-from)
+  - [3.6 Inversion and editing](#36-inversion-and-editing)
+  - [3.7 Recap, and the bridge to Part 4](#37-recap-and-the-bridge-to-part-4)
 - [Part 4 — The Universal View: The Score Function Ties It All Together](#part-4--the-universal-view-the-score-function-ties-it-all-together)
+  - [4.1 Primer: what an ODE is](#41-primer-what-an-ode-is)
+  - [4.2 Primer: what an SDE is](#42-primer-what-an-sde-is)
+  - [4.3 The score function](#43-the-score-function)
+  - [4.4 DDPM is secretly an SDE (this is where the SDE "was hiding")](#44-ddpm-is-secretly-an-sde-this-is-where-the-sde-was-hiding)
+  - [4.5 The probability-flow ODE (and where DDIM fits)](#45-the-probability-flow-ode-and-where-ddim-fits)
+  - [4.6 Rectified Flow in the same language](#46-rectified-flow-in-the-same-language)
+  - [4.7 Two sides of the same coin](#47-two-sides-of-the-same-coin)
+  - [4.8 Flow Matching: the umbrella that names the whole game](#48-flow-matching-the-umbrella-that-names-the-whole-game)
+  - [4.9 Recap](#49-recap)
+- [Extras — Optional Deep-Dives](#extras--optional-deep-dives)
+  - [Extra 1 — A Probability Primer](#extra-1--a-probability-primer)
+  - [Extra 2 — The Other Root: Score Matching Across Noise Scales (NCSN)](#extra-2--the-other-root-score-matching-across-noise-scales-ncsn)
 - [Sources](#sources)
 
 ---
@@ -266,7 +303,7 @@ Read it as: "the average displacement direction over all noise→data pairs whos
 
 ### 2.3 Crossings, and why it is called "rectified"
 
-Here is the subtlety the user's intuition already flagged: **each pair's line is straight, but the learned flow as a whole is generally curved.**
+Here is a subtlety that is easy to miss: **each pair's line is straight, but the learned flow as a whole is generally curved.**
 
 Why: straight lines from different pairs **cross**. Two different noise→data pairs can pass through the same point $x$ at the same time $t$ heading in *different* directions. But a valid flow — the solution of an ODE — **cannot** cross itself: from a given $(x,t)$ there is one and only one velocity, hence one onward trajectory (otherwise a starting point wouldn't have a well-defined destination). The learning resolves the conflict by taking the **average** direction (§2.2), which "**rectifies**" the tangle of crossing straight lines into a single, consistent, non-crossing flow — this rewiring is what gives the method its name.
 
@@ -350,7 +387,7 @@ The obstruction is right there on the left: $z_t$ was a fresh sample drawn durin
 
 Said structurally: DDPM's forward-generation step is **not a function of $x_t$ alone** — it is $x_{t-1} = g(x_t, z_t)$ with an external coin flip $z_t$ baked in. A relation that depends on a hidden random input has **no deterministic inverse**. (And this is on top of a milder nuisance: $\mu_\theta$ contains $\epsilon_\theta(x_t,t)$ evaluated *at the unknown $x_t$*, so even the deterministic part is only implicitly defined.) That is the precise sense in which "DDPM injects fresh noise every step" ruins invertibility — not a vague statement, but the literal term $\sigma_t z_t$ that you cannot subtract off.
 
-**The fix is to delete that term.** Set $\sigma_t = 0$ and the step becomes $x_{t-1} = \mu_\theta(x_t, t)$ — a deterministic function, now invertible, exactly like the flow ODE above. That is precisely what DDIM does, and it is why DDIM (unlike DDPM) supports inversion and editing. Under the hood it is the **probability-flow ODE** — the deterministic twin of DDPM's noisy process — which is the bridge we make precise in [Part 3](#part-3--ddim-briefly) and [Part 4](#part-4--the-universal-view-the-score-function-ties-it-all-together). Determinism buys invertibility; invertibility buys editing.
+**The fix is to delete that term, and rebalance the step.** Setting $\sigma_t = 0$ alone makes the step a deterministic function, but DDPM's mean $\mu_\theta$ was tuned to be followed by that noise, so the bare mean over-denoises and samples collapse (§3.4). DDIM deletes the noise *and* rebalances the step, which gives a deterministic, invertible map exactly like the flow ODE above. That is why DDIM (unlike DDPM) supports inversion and editing. Under the hood it is the **probability-flow ODE**, the deterministic twin of DDPM's noisy process, which is the bridge we make precise in [Part 3](#part-3--ddim-denoising-diffusion-implicit-models) and [Part 4](#part-4--the-universal-view-the-score-function-ties-it-all-together). Determinism buys invertibility; invertibility buys editing.
 
 ### 2.7 Contrast recap, and what Part 4 will settle
 
@@ -366,28 +403,148 @@ These look like opposites, but they are closer than they seem. Two threads are d
 
 ---
 
-## Part 3 — DDIM (Briefly)
+## Part 3 — DDIM (Denoising Diffusion Implicit Models)
 
 *(Song, Meng, Ermon, 2020. DDPM convention: $t=0$ data, $t=T$ noise.)*
 
-DDPM's weakness is speed: ~1000 stochastic steps. **DDIM** fixes this **without retraining** — it reuses the *same* trained $\epsilon_\theta$.
+### 3.0 The picture first: same network, a smarter sampler
 
-The trick: DDPM's training only ever depends on the marginals $q(x_t\mid x_0)$, not on the Markov chain that produced them. DDIM constructs a **non-Markovian** forward process with the **same marginals**, which admits a whole *family* of reverse processes parameterized by a noise level $\sigma_t$. Setting $\sigma_t = 0$ makes sampling **deterministic**. Each reverse step first forms the **predicted clean image** from the current noise estimate,
+DDPM's weakness is speed: sampling walks down all ~1000 levels with one network call each (§1.7). **DDIM fixes this without retraining.** It takes the *same* trained $\epsilon_\theta$ and uses it inside a different sampling rule that is deterministic and can take big strides, typically 20–100 steps instead of 1000.
+
+The whole idea fits in one sentence: **at every step, ask the network "where is the clean image?", then jump to the next noise level by re-mixing that guess with the *same* noise the network just identified, instead of with fresh random noise.**
+
+An analogy: DDPM's sampler is a walker coming down a foggy hill who takes a small step, gets jostled randomly, takes another small step, gets jostled again, and so on. DDIM is the same walker with the same compass (the network), but nobody jostles them. They simply keep walking where the compass points, and because they are never knocked off course they can take much longer strides.
+
+The obvious objection is that the network was trained for DDPM's particular noisy chain, so how can it be reused by a different sampler? The answer is the key observation of DDIM.
+
+### 3.1 The key observation: training never saw the chain
+
+Look again at DDPM's training loss (§1.5):
 
 $$
-\hat{x}_0 = \frac{x_t - \sqrt{1 - \bar\alpha_t}\, \epsilon_\theta(x_t, t)}{\sqrt{\bar\alpha_t}},
+L_{\text{simple}} = \mathbb{E}_{x_0,\,\epsilon,\,t}\Big[\,\big\|\epsilon - \epsilon_\theta(x_t, t)\big\|^2\,\Big], \qquad x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\epsilon.
 $$
 
-then re-noises it to the next (lower) level:
+Every training example $x_t$ is built in one shot from the closed form $q(x_t\mid x_0)$ (§1.2), the **marginal** at level $t$. The step-by-step chain $q(x_t\mid x_{t-1})$, with its per-step $\beta_t$ and its Markov structure, never appears in the loss. All the network ever learned is this: "given an image at noise level $t$, made by mixing a clean image and Gaussian noise in proportions $\sqrt{\bar\alpha_t} : \sqrt{1-\bar\alpha_t}$, say what the noise was."
+
+The consequence is that **any forward process with the same per-level marginals $q(x_t\mid x_0)$ gives the identical loss, and therefore the identical trained network.** DDPM's Markov chain is just one of many such processes. DDIM picks a different one, a **non-Markovian** process in which $x_{t-1}$ may depend on $x_0$ as well as on $x_t$, chosen so that its reverse step can be deterministic. It gets that new process for free with the old network.
+
+Analogy: the network was trained on individual *snapshots* ("an image at noise level $t$"), never on the *movie* of how one snapshot turns into the next. So we may choose a different movie, as long as each frame still looks like the right snapshot.
+
+### 3.2 One DDIM step: predict the clean image, then re-noise
+
+Concretely, suppose we are at level $t$ holding $x_t$.
+
+**Step 1: predict the clean image.** The network outputs $\epsilon_\theta(x_t, t)$, its estimate of the noise mixed into $x_t$. Inverting the closed form, exactly as in §1.6, gives
 
 $$
-x_{t-1} = \sqrt{\bar\alpha_{t-1}}\, \hat{x}_0 + \sqrt{1 - \bar\alpha_{t-1}}\, \epsilon_\theta(x_t, t)
+\hat{x}_0 = \frac{x_t - \sqrt{1 - \bar\alpha_t}\, \epsilon_\theta(x_t, t)}{\sqrt{\bar\alpha_t}}.
 $$
 
-Two payoffs:
+This is the network's current best guess of the *final* image. (§4.4 shows it is the posterior average $\mathbb{E}[x_0\mid x_t]$, i.e. Tweedie's formula.) Early on, when $x_t$ is mostly noise, it is a blurry average of many plausible images, and it sharpens as $t$ decreases.
 
-1. **Speed.** Because it depends only on marginals, you can **skip timesteps** (e.g. use 50 instead of 1000) and still get coherent samples.
-2. **Determinism ⇒ an ODE.** With $\sigma_t = 0$, DDIM is a discretization of a deterministic **ODE** — the *probability-flow ODE* — with the same marginals as the DDPM stochastic process. This is the bridge to flows, and the reason DDIM belongs in this note: it is DDPM's stochastic SDE collapsed into a deterministic flow, exactly the kind of object Rectified Flow learns directly.
+**Step 2: re-noise to the next level, reusing the same noise.** We want a point at level $t-1$. By the marginal, such a point looks like $\sqrt{\bar\alpha_{t-1}}\cdot(\text{clean image}) + \sqrt{1-\bar\alpha_{t-1}}\cdot(\text{noise})$. We already have estimates of both ingredients, so we just re-mix them in the new proportions:
+
+$$
+x_{t-1} = \sqrt{\bar\alpha_{t-1}}\, \hat{x}_0 + \sqrt{1 - \bar\alpha_{t-1}}\, \epsilon_\theta(x_t, t).
+$$
+
+Term by term:
+
+- $\sqrt{\bar\alpha_{t-1}}\,\hat x_0$ is the predicted clean image at level $t-1$'s slightly *larger* signal weight.
+- $\sqrt{1-\bar\alpha_{t-1}}\,\epsilon_\theta$ is the *same* noise pattern at level $t-1$'s slightly *smaller* noise weight.
+- Nothing random is added. One step means "turn the signal knob up a notch and the noise knob down a notch, on the same picture."
+
+**Why reuse $\epsilon_\theta$ instead of drawing fresh noise?** The noise in $x_t$ is one specific pattern. Going backward, most of that same pattern should still be present at level $t-1$, just fainter, because the forward process added noise gradually and the reverse should remove it gradually. Swapping it for a brand-new random pattern throws information away and creates fresh noise that later steps must clean up again. Reusing it means every step makes only forward progress.
+
+![One DDIM run on a two-moons toy: a black path of 20 points goes from a blue starting noise point at the top right down onto the upper moon. Colored stars show the predicted clean image at each step: the first ones sit near the centre of the data, and later ones slide along toward the final sample on the moon.](./assets/ddim_step.jpg){ width=62% }
+
+*One 20-step DDIM run with a perfect (exact-score) network on a two-moons toy. Black is the path $x_t$. Each star is that step's prediction $\hat x_0$ (dark = early, yellow = late), and the dotted line links each $x_t$ to it. The first predictions sit at the **centre of the data**, the blurry "average of everything" guess you make from pure noise. As the noise falls, the guess commits and slides onto the upper moon, and the path follows it, re-noised a little less each step.*
+
+**Sanity check.** Suppose the network were perfect and the dataset were a single image. Then $\hat x_0$ is exact at every step, $\epsilon_\theta$ is always the same $\epsilon$, and DDIM walks back exactly along the closed-form curve $x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\epsilon$, which is the forward noising path run in reverse. With real data the guess $\hat x_0$ changes from step to step, as in the figure, and the path bends to follow it.
+
+### 3.3 A whole family of samplers, one noise dial
+
+The DDIM paper actually derives a more general step that allows a portion $\sigma_t$ of *fresh* noise:
+
+$$
+x_{t-1} = \sqrt{\bar\alpha_{t-1}}\, \hat{x}_0 + \sqrt{1 - \bar\alpha_{t-1} - \sigma_t^2}\; \epsilon_\theta(x_t, t) + \sigma_t\, z, \qquad z \sim \mathcal{N}(0, I).
+$$
+
+Read it as a **noise budget**. At level $t-1$ the total noise variance must be $1-\bar\alpha_{t-1}$. The formula splits that budget between *reused* noise (variance $1-\bar\alpha_{t-1}-\sigma_t^2$) and *fresh* noise (variance $\sigma_t^2$). The two add up to the right total, so whatever $\sigma_t$ you pick, $x_{t-1}$ has the correct noise level. That is why one trained network serves the entire family.
+
+It is convenient to write $\sigma_t = \eta\cdot\sqrt{\frac{1-\bar\alpha_{t-1}}{1-\bar\alpha_t}}\sqrt{1-\frac{\bar\alpha_t}{\bar\alpha_{t-1}}}$, with a single dial $\eta \ge 0$:
+
+- **$\eta = 1$ is exactly DDPM.** With this choice $\sigma_t^2 = \tilde\beta_t$, the posterior variance from §1.3, and the step reduces term by term to DDPM's ancestral step from §1.7 (the version with $\sigma_t^2 = \tilde\beta_t$). So DDPM is one member of the DDIM family.
+- **$\eta = 0$ is DDIM**: no fresh noise, which is the deterministic step of §3.2.
+- **In between** gives partially stochastic samplers.
+
+This is the same dial as $\eta_t$ in the reverse SDE of §4.4. It trades randomness for determinism without changing what was learned.
+
+**What the dial does in practice.** These are the paper's CIFAR-10 numbers (FID, lower is better), all from the *same* trained network:
+
+| Sampling steps | $\eta=0$ (DDIM) | $\eta=1$ (DDPM) |
+|---|---|---|
+| 10 | **13.36** | 41.07 |
+| 1000 | **4.04** | 4.73 |
+
+With many steps the choice barely matters. (DDPM's other variance choice, $\sigma_t^2=\beta_t$, is even slightly better at 1000 steps, 3.17, but falls apart at 10 steps with an FID of 367.) With few steps, determinism wins by a wide margin. The intuition is that each stochastic step injects fresh noise that the *remaining* steps must remove. With 1000 steps there is plenty of room to do that, but with 10 there isn't, and the leftover noise shows up in the samples. DDIM injects nothing, so there is nothing to clean up. Part 4 adds the deeper reason: DDIM discretizes a smooth ODE (§4.5), and smooth paths tolerate big steps far better than jittery ones.
+
+### 3.4 "Just switch off DDPM's noise" is not DDIM
+
+A tempting shortcut is to take DDPM's step $x_{t-1} = \mu_\theta(x_t,t) + \sigma_t z$ and simply set $z = 0$. That is deterministic too, but it fails badly, and seeing why makes clear what DDIM actually does. (§1.7 already warned that always taking the bare mean over-smooths.)
+
+Compare how hard each step pushes toward the data. In score language, with $s_\theta = -\epsilon_\theta/\sqrt{1-\bar\alpha_t}$ (derived in §4.4), DDPM's mean step is $\frac{1}{\sqrt{\alpha_t}}\big(x_t + \beta_t\,s_\theta\big)$, a push of size $\beta_t$ up the score. Expand DDIM's step the same way and its push is only about $\tfrac12\beta_t\,s_\theta$ (numerically the ratio is $0.50$ at every $t$ of the standard schedule). **DDIM pushes half as hard.**
+
+DDPM needs the doubled push because it is balanced against the fresh kick $\sigma_t z$ that comes right after. Half of the push undoes the forward spreading, and the other half pre-compensates for the spreading the new kick is about to cause. This is the same $\tfrac{1+\eta^2}{2}$ bookkeeping as in §4.4. Remove the kick but keep the doubled push, and every step over-corrects: samples get dragged too hard toward high-density regions and pile up there, collapsing onto a few points (panel (b) below). DDIM rebalances both sides. It drops the kick *and* halves the push, and it keeps the noise budget through the reused $\epsilon_\theta$ term instead. **Determinism alone isn't enough; the step has to be rebalanced too.**
+
+This also answers where DDIM's *diversity* comes from. All of its randomness is in the starting noise $x_T$, which is then carried deterministically to an image. Different $x_T$ give different images, and the same $x_T$ always gives the same image.
+
+![Four scatter plots of samples over a grey two-moons dataset. (a) DDPM with 1000 stochastic steps covers both moons. (b) DDPM's mean step with the noise switched off collapses all samples into two tiny clumps. (c) DDIM with 1000 steps covers both moons like (a). (d) DDIM with only 20 steps still covers both moons, with a few stray points between them.](./assets/ddim_samplers.jpg){ width=100% }
+
+*Same exact-score "network", four samplers (grey = data). **(a)** DDPM ancestral sampling, the reference. **(b)** DDPM's mean with the noise switched off: the doubled push with no kick to balance it drags everything into a couple of clumps. **(c)** DDIM, deterministic but rebalanced, recovers the right distribution. **(d)** DDIM with 20 steps instead of 1000 is still good, with a few stragglers. (On a 2-D toy with a perfect score, $\eta=1$ at 20 steps also does fine. DDIM's big few-step advantage, in the table above, shows up with learned networks on real images.)*
+
+### 3.5 Skipping steps: where the speed comes from
+
+Nothing in the step of §3.2 required $t-1$ to be the *adjacent* level. "Re-noise to the next level" works just as well for any lower level $s < t$:
+
+$$
+x_s = \sqrt{\bar\alpha_s}\, \hat{x}_0 + \sqrt{1 - \bar\alpha_s}\, \epsilon_\theta(x_t, t).
+$$
+
+So you choose a short decreasing subsequence of the 1000 levels, for example every 20th level, $1000, 980, 960, \dots, 20$, and jump between them with one network call per jump. That is the entire speed-up: 50 calls instead of 1000 is $20\times$ faster, and practitioners often spread the levels more densely near the data end, where the fine details get decided.
+
+**Why can't DDPM just do the same?** Its step formula is built around a single step's $\beta_t$, and its reverse step is only Gaussian when the step is small (§1.3). DDIM's step was never built from one small step. It only uses the marginals at the two levels, and those are known exactly for *any* pair of levels.
+
+**Where it breaks.** The hidden approximation is that the network's guess ($\hat x_0$ and $\epsilon_\theta$) made at level $t$ stays valid all the way down to level $s$. For a big jump that guess can be quite wrong, so quality degrades gracefully as you cut steps (FID 13 at 10 steps versus 4 at 1000). Later higher-order solvers such as DPM-Solver do much better at 10–20 steps by combining several network calls to correct the guess. That only became possible once DDIM made clear that sampling is solving an ODE (Part 4).
+
+### 3.6 Inversion and editing
+
+Because the DDIM map from noise to image is deterministic, it can be run *backward* to find the noise that produces a given image, just as §2.6 did for flows. To go from level $t$ up to the noisier level $t+1$:
+
+$$
+x_{t+1} = \sqrt{\bar\alpha_{t+1}}\, \hat{x}_0 + \sqrt{1 - \bar\alpha_{t+1}}\, \epsilon_\theta(x_t, t), \qquad \hat x_0 \text{ computed from } x_t.
+$$
+
+It is the same "predict, then re-noise" recipe, with the noise knob turned up instead of down. Start from a real image $x_0$ and repeat up to $T$, and you get a latent $x_T$ that regenerates (approximately) that image when you DDIM-sample forward from it.
+
+**The one subtlety.** An exact inverse of the forward step would use $\epsilon_\theta(x_{t+1}, t+1)$, the noise prediction at the point we are *about to reach*, which we don't know yet. So we approximate it with $\epsilon_\theta(x_t, t)$ from where we are standing. With many small steps the two are nearly equal and reconstruction is close to perfect. With few steps, or with strong classifier-free guidance, the mismatch accumulates and the reconstruction drifts. This is the same kind of discretization error as for flows in §2.6, and it is why fixes like null-text inversion exist (see `training-free-image-editing.md`).
+
+**What it enables.**
+
+- **Editing.** Invert a real photo, then sample forward from its latent with a modified prompt or modified attention. This "invert, then regenerate" template is the backbone of most training-free editing methods (`training-free-image-editing.md`).
+- **Interpolation.** Invert two images and blend their latents. One uses *spherical* interpolation (slerp) rather than a straight average, because a high-dimensional Gaussian sample almost always has length close to $\sqrt{d}$ (where $d$ is the number of pixels). The straight midpoint of two such vectors is shorter (about $\sqrt{d/2}$), which is an atypical, "too quiet" noise the model never saw. Slerp stays on the right shell.
+- **A meaningful latent code.** The paper observes that the same $x_T$ yields images with the same high-level content regardless of how many sampling steps are used. $x_T$ behaves like a GAN's latent code, and this explains the name. With $\eta=0$ the model is an **implicit** generative model: a deterministic map from latent noise to image, like a GAN generator, whose density is never written down explicitly.
+
+### 3.7 Recap, and the bridge to Part 4
+
+- DDPM's loss only ever sees the per-level marginals, so the *same* network can drive a different, deterministic sampler (§3.1).
+- A DDIM step is **predict $\hat x_0$, then re-noise with the same $\epsilon_\theta$** at the next level's proportions (§3.2).
+- The $\eta$ dial interpolates between DDIM ($\eta=0$) and DDPM ($\eta=1$), all with one network (§3.3).
+- Switching off DDPM's noise is *not* DDIM. You also have to halve the push up the score, or samples collapse (§3.4).
+- Jumping between widely spaced levels gives a 20–50× speed-up (§3.5), and determinism gives inversion and editing (§3.6).
+
+Two threads are cashed in during Part 4. First, with $\eta=0$, DDIM is a discretization of the **probability-flow ODE** (§4.5), and the "half push" of §3.4 is exactly the $\tfrac12 g^2$ versus $g^2$ difference between that ODE and the reverse SDE (§4.4–4.5). Second, with the straight-line schedule, DDIM's step is *identical* to a flow-matching Euler step (§4.7). DDIM is DDPM's stochastic SDE collapsed into a deterministic flow, which is exactly the kind of object Rectified Flow learns directly.
 
 ---
 
@@ -433,6 +590,14 @@ Unpack the two pieces:
 - **Drift** $f(x_t,t)\,dt$ — the deterministic part, exactly like the ODE velocity: a systematic pull in some direction over the small time $dt$.
 - **Diffusion** $g(t)\,dw$ — a random kick. Here $dw$ is an increment of **Brownian motion**: think of it as a tiny fresh Gaussian nudge at every instant, mean zero, independent of everything before, with size growing like $\sqrt{dt}$. The scalar $g(t)$ sets how big those kicks are.
 
+To simulate it on a computer you use the SDE version of Euler's method (**Euler–Maruyama**): the ODE step plus a Gaussian kick,
+
+$$
+x_{t+\Delta} \approx x_t + \Delta\, f(x_t, t) + g(t)\sqrt{\Delta}\; z, \qquad z \sim \mathcal{N}(0, I).
+$$
+
+The kick scales like $\sqrt{\Delta}$ rather than $\Delta$ because independent random nudges add up in *variance*, not in size: $n$ tiny kicks of variance $\Delta$ each give a total variance $n\Delta$, i.e. a typical size $\sqrt{n\Delta}$. Keep this update in mind — in §4.4 we'll recognise DDPM's forward step as exactly this.
+
 So at each instant the particle is pulled deterministically (drift) **and** randomly jostled (diffusion). Because of the jostling, the *same* starting point now produces a **different** trajectory every run — the path is random. An **ODE is just the special case $g(t) = 0$** (kicks turned off), which is why "deterministic" sits inside "stochastic" as a limiting case.
 
 Why would anyone *want* the randomness? Because injecting noise while denoising lets the process explore and keeps samples sharp and diverse (the same reason DDPM added $\sigma_t z$ at each reverse step in §1.7). The cost is that a jittery path can't be followed in big steps — you need many small ones — and it isn't cleanly reversible. Hold onto that trade-off; it is the whole DDPM-vs-flow story in one sentence.
@@ -447,6 +612,29 @@ $$
 
 It is a **vector field** the same shape as the data: at every point it gives an arrow pointing in the direction of **steepest increase in probability** — "which way is more likely / more realistic." (Same object as in `classifier-guidance-diffusion.md`.) Two things make it the star of this section: (1) if you know the score at every noise level you know which way to move to turn noise into data, and (2) as we'll see, it is exactly the arrow that appears in the drift of both the reverse SDE and the probability-flow ODE. Every method in this note is, underneath, a way to estimate and then follow this field.
 
+**A concrete example: the score of a Gaussian.** Take a single Gaussian $p(x) = \mathcal{N}(x;\ \mu,\ \sigma^2 I)$ with mean $\mu$ and standard deviation $\sigma$. Its log-density is $\log p(x) = -\frac{\|x-\mu\|^2}{2\sigma^2} + \text{const}$, and differentiating gives
+
+$$
+\nabla_x \log p(x) = -\frac{x-\mu}{\sigma^2} = \frac{\mu - x}{\sigma^2}.
+$$
+
+Read it: the arrow points from where you are, $x$, **straight back to the mean** $\mu$; it gets longer the farther away you are; and it is scaled by $1/\sigma^2$, so a narrow Gaussian pulls hard and a wide one pulls gently. Keep this formula handy. It is the seed of every score formula below, because every noising step in this note is Gaussian.
+
+**Why the gradient of the *log*, and not of $p$ itself?** Two reasons, and the first is the big one.
+
+- **The normalizing constant disappears.** Most models only know a density up to a constant, $p(x) = \tilde p(x)/Z$, where $Z = \int \tilde p(x)\,dx$ is a hopeless integral over all possible images. The log turns division into subtraction, $\log p = \log \tilde p - \log Z$, and since $\log Z$ does not depend on $x$, its gradient is zero: $\nabla_x \log p = \nabla_x \log \tilde p$. So the score never needs $Z$, the most intractable quantity in generative modeling.
+- **It stays informative far from the data.** $\nabla_x p$ is nearly zero wherever $p$ is tiny (which is most of image space), so it gives no guidance out there. $\nabla_x \log p = \nabla_x p\,/\,p$ divides by $p$, which keeps the arrow meaningful even in low-density regions. For the Gaussian above it *grows* linearly with distance instead of vanishing.
+
+**Analogy: hiking in fog.** You can't see a map of the whole mountain range (the full density, normalizer included), but you can always feel which way the ground slopes up at your feet. The score is that local "uphill" direction on the log-probability landscape. To climb you only need the slope, not your absolute altitude.
+
+**From arrows to samples: Langevin dynamics.** If you know the score everywhere, you can *generate* by following it with a little noise:
+
+$$
+x \leftarrow x + \eta\, \nabla_x \log p(x) + \sqrt{2\eta}\; z, \qquad z \sim \mathcal{N}(0, I),
+$$
+
+where $\eta$ is a small step size. The score term climbs toward high density. The noise term stops everything from piling onto the single highest peak, and its exact size $\sqrt{2\eta}$ is what balances the climb. After many steps the points are spread out *according to* $p$, more where $p$ is high and fewer where it is low, rather than collapsed onto its mode. Remember the shape of this update, "step up the score, add a bit of noise". In §4.4 DDPM's sampler turns out to be exactly this.
+
 ![Left: arrows of the score field over a three-mode density all point inward toward the modes. Right: several Langevin trajectories starting from scattered points wander uphill and settle at the three modes.](./assets/score_field_langevin.jpg){ width=94% }
 
 *The score, on a 2-D three-mode toy density. Left: the score $\nabla_x\log p(x)$ is a field of arrows pointing "uphill," toward the high-density modes. Right: **Langevin sampling** turns that field into a generator — start anywhere and repeatedly step along the score with a dash of noise, $x \leftarrow x + \eta\,\nabla_x\log p(x) + \sqrt{2\eta}\,z$, and you drift to where the data lives. (Recreated in our notation; cf. Yang Song's [score blog](https://yang-song.net/blog/2021/score/), which animates this and the multi-noise-scale "annealed Langevin" version.)*
@@ -459,23 +647,74 @@ $$
 x_t - x_{t-1} = \underbrace{\big(\sqrt{1-\beta_t}-1\big)x_{t-1}}_{\text{a small shrink} \,\approx\, -\frac{\beta_t}{2}x_{t-1}} \;+\; \underbrace{\sqrt{\beta_t}\,\epsilon}_{\text{a small Gaussian kick}}
 $$
 
-That is *exactly* the shape of an SDE step from §4.2: a **drift** that gently pulls the signal toward zero, plus a **diffusion** kick of size $\sqrt{\beta_t}$. Take the steps infinitely small and DDPM's chain becomes a continuous **forward SDE** that carries data → noise. So the SDE was there all along, just written in discrete clothing. (This is the continuous-time view of Song et al.)
+That is *exactly* the shape of the Euler–Maruyama step from §4.2: a **drift** that gently pulls the signal toward zero, plus a **diffusion** kick of size $\sqrt{\beta_t}$. To match the pieces, think of one DDPM step as a short time interval $\Delta$ and write $\beta_t = \beta(t)\,\Delta$, where $\beta(t)$ is a continuous *noise rate*. Then the kick $\sqrt{\beta_t}\,\epsilon = \sqrt{\beta(t)}\sqrt{\Delta}\,\epsilon$ has the form $g\sqrt{\Delta}\,z$ and the shrink $-\tfrac12\beta(t)\Delta\,x$ has the form $f\Delta$, so
 
-Now, generation needs to go the *other* way, noise → data. A classic result (Anderson's time-reversal) says every forward SDE has a **reverse-time SDE**, and its drift contains the **score**:
+$$
+f(x, t) = -\tfrac{1}{2}\beta(t)\, x, \qquad g(t) = \sqrt{\beta(t)}.
+$$
+
+Take the steps infinitely small and DDPM's chain becomes a continuous **forward SDE** that carries data → noise. It is called the **variance-preserving (VP) SDE**, for the same reason as §1.1: the shrink exactly offsets the variance the kicks add. So the SDE was there all along, written in discrete clothing. (This is the continuous-time view of Song et al.)
+
+**Why reversing it needs the score: noise is an outward drift.** Generation has to go the *other* way, noise → data. Before writing the formula, here is the one idea that explains it (and the next subsection too). **Random kicks spread probability mass out, and that spreading is equivalent to a deterministic drift pointing *downhill* in density.** Think of a drop of ink in water. Each molecule jiggles randomly, but the cloud as a whole flows outward, from where it is concentrated to where it isn't, as though a wind were blowing away from the peak. More precisely, kicks of size $g$ change the density exactly as a deterministic velocity $-\tfrac12 g^2 \nabla_x \log p_t$ would: the score with a minus sign, pointing *away* from high density. (This follows from the Fokker–Planck equation, which describes how a density evolves under an SDE; we skip the derivation.) To play the movie backward and *un*-spread the mass, the reverse process has to push mass **uphill**, along $+\nabla_x\log p_t$. That is why the score appears. A classic result (Anderson's time-reversal, 1982) makes this exact: every forward SDE has a **reverse-time SDE**, and its drift contains the **score**:
 
 $$
 d x_t = \Big[\, f(x_t,t) - \tfrac{1+\eta_t^2}{2}\,g(t)^2\,\nabla_{x_t}\log p_t(x_t) \,\Big] dt \;+\; \eta_t\, g(t)\, dw
 $$
 
-Don't be scared by it — read it as "drift that now leans **uphill in probability** (the score term) so we move toward realistic data, plus an optional random kick controlled by $\eta_t$." Here $p_t$ is the distribution of noisy images at level $t$, and $\eta_t$ dials how much stochasticity to keep. The one unknown is the score $\nabla_{x_t}\log p_t$ — and **that is exactly what DDPM's network gives us.** From the closed form $x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\epsilon$, the Gaussian score points from the sample back toward the clean mean, which works out to a simple rescaling of the predicted noise:
+Don't be scared by it. Read it as "the forward drift $f$, plus a push **uphill in probability** (the score term), plus an optional random kick." Term by term:
+
+- $p_t$ is the **marginal** distribution of noisy images at level $t$: every training image noised to level $t$, all pooled into one cloud. Its score $\nabla_{x_t}\log p_t$ is the only unknown in the equation.
+- Time runs **backward**, from noise ($t=T$) to data ($t=0$), so $dt < 0$. Here $dw$ is fresh Brownian noise, as in §4.2.
+- $\eta_t \ge 0$ is a dial for how much randomness to keep. $\eta_t = 1$ is Anderson's original reverse SDE, which is what DDPM does. $\eta_t = 0$ removes the noise entirely (§4.5).
+- **Where the $\tfrac{1+\eta_t^2}{2}$ comes from** follows directly from the ink picture. A push of $\tfrac12 g^2$ uphill undoes the spreading the *forward* noise caused. If we also inject fresh kicks of size $\eta_t g$ on the way back, those kicks spread the mass again by another $\tfrac12\eta_t^2 g^2$, so we add that much more uphill push to cancel them. That gives $\tfrac12 + \tfrac12\eta_t^2$.
+
+**The score of one noised image, from DDPM's own closed form.** The score of the marginal $p_t$ is unknown, but the score of a *single* known image noised to level $t$ is easy. By §1.2, $q(x_t\mid x_0) = \mathcal{N}\big(\sqrt{\bar\alpha_t}\,x_0,\ (1-\bar\alpha_t)I\big)$ is a Gaussian, so the Gaussian-score formula from §4.3 applies with mean $\mu = \sqrt{\bar\alpha_t}\,x_0$ and variance $\sigma^2 = 1-\bar\alpha_t$:
 
 $$
-\nabla_{x_t}\log p_t(x_t) \approx -\,\frac{\epsilon}{\sqrt{1-\bar\alpha_t}}
-\quad\Longrightarrow\quad
-s_\theta(x_t,t) = -\,\frac{\epsilon_\theta(x_t,t)}{\sqrt{1-\bar\alpha_t}}
+\nabla_{x_t}\log q(x_t\mid x_0) = -\frac{x_t - \sqrt{\bar\alpha_t}\,x_0}{1-\bar\alpha_t} = -\frac{\sqrt{1-\bar\alpha_t}\,\epsilon}{1-\bar\alpha_t} = -\frac{\epsilon}{\sqrt{1-\bar\alpha_t}},
 $$
 
-So **DDPM's "predict the noise" is literally "predict the score,"** up to the known scale $-\sqrt{1-\bar\alpha_t}$; training it with $L_{\text{simple}}$ is **denoising score matching**. And DDPM's stochastic ancestral sampler (§1.7) is just a **discretization of this reverse SDE** with the kicks left on ($\eta_t > 0$). That answers "where does the SDE fit": DDPM *is* a reverse-SDE sampler, driven by the score.
+where the middle step uses the closed form rearranged, $x_t - \sqrt{\bar\alpha_t}\,x_0 = \sqrt{1-\bar\alpha_t}\,\epsilon$. So for a single known (image, noise) pair, **the score is just the added noise, flipped and rescaled**. The way back to the clean image is the opposite of the noise that was added, which is no surprise. This is the **conditional score**: conditional on knowing which $x_0$ you started from.
+
+**From conditional to marginal: the network learns the average.** At sampling time we *don't* know $x_0$, so we need the score of the pooled marginal $p_t$. This is the key step. The same noisy point $x_t$ could have come from many different clean images, each with its own noise draw. During training the network sees $x_t$ paired with whichever $\epsilon$ actually produced it, so for (nearly) the same input it gets told conflicting answers. A squared-error regression against conflicting targets converges to their **average**, which is the same fact that drove Rectified Flow in §2.2:
+
+$$
+\epsilon_\theta(x_t, t) \;\longrightarrow\; \mathbb{E}[\epsilon \mid x_t].
+$$
+
+And the average of the conditional scores is *exactly* the marginal score. To see it, write the marginal as a mixture, $p_t(x_t) = \int q(x_t\mid x_0)\,p_{\text{data}}(x_0)\,dx_0$. Differentiate under the integral using $\nabla q = q\,\nabla\log q$, then divide by $p_t$:
+
+$$
+\nabla_{x_t}\log p_t(x_t) = \int \underbrace{\frac{q(x_t\mid x_0)\,p_{\text{data}}(x_0)}{p_t(x_t)}}_{=\ p(x_0\mid x_t)\ \text{(Bayes)}}\ \nabla_{x_t}\log q(x_t\mid x_0)\,dx_0 = \mathbb{E}\big[\nabla_{x_t}\log q(x_t\mid x_0)\,\big|\,x_t\big] = -\frac{\mathbb{E}[\epsilon\mid x_t]}{\sqrt{1-\bar\alpha_t}}.
+$$
+
+In words, the marginal score is the conditional score averaged over the posterior $p(x_0\mid x_t)$, i.e. over "which clean images could have produced this noisy one, and how plausibly." Put the two displays together:
+
+$$
+s_\theta(x_t,t) = -\,\frac{\epsilon_\theta(x_t,t)}{\sqrt{1-\bar\alpha_t}} \;\approx\; \nabla_{x_t}\log p_t(x_t)
+$$
+
+(the $\approx$ is only "up to how well the network has trained"). So **DDPM's "predict the noise" is literally "predict the score,"** up to the known scale $-\sqrt{1-\bar\alpha_t}$. Training it with $L_{\text{simple}}$ is called **denoising score matching** (Vincent, 2011). You never see the true score, only easy per-sample targets, and the regression averages them into the true score for you.
+
+![Two panels showing the same noisy point z and six clean data points. Grey arrows go from z to every data point, with thickness proportional to that point's posterior weight. A red arrow goes from z to the weighted average. At high noise the weights are spread out and the average is pulled toward the centre of the data; at low noise one nearby point dominates and the average snaps toward it.](./assets/score_posterior_average.jpg){ width=95% }
+
+*Denoising score matching, pictured (signal shrink omitted for clarity). The blue dot is a noisy point $z$, and the dashed circle shows the noise level $\sigma$. Each grey arrow is one **per-sample target**: "if $z$ came from *this* clean image, the score points straight at it." The numbers are the posterior weights $p(x_0\mid z)$. The network can't know which image it was, so it learns the **weighted average** (red arrow), which points at $\mathbb{E}[x_0\mid z]$. **Left, high noise:** almost any image could have produced $z$, so the average is a coarse guess pulled toward the centre of the data. **Right, low noise:** only nearby images are plausible, so the average snaps toward the nearest one. This is why diffusion samples settle the coarse layout first and the fine detail last. The same picture describes Rectified Flow's velocity regression (§2.2, §4.6).*
+
+**Tweedie's formula: the score points at the average clean image.** The figure suggests the score points toward $\mathbb{E}[x_0\mid x_t]$, and we can make that exact. Take the closed form $x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\epsilon$, average both sides given $x_t$, and replace $\mathbb{E}[\epsilon\mid x_t]$ with $-\sqrt{1-\bar\alpha_t}\,\nabla\log p_t$ from above. Rearranging gives
+
+$$
+\mathbb{E}[x_0 \mid x_t] = \frac{x_t + (1-\bar\alpha_t)\,\nabla_{x_t}\log p_t(x_t)}{\sqrt{\bar\alpha_t}}.
+$$
+
+Read it as: "the best guess of the clean image = take the noisy image, step along the score by $(1-\bar\alpha_t)$, then undo the signal shrink $\sqrt{\bar\alpha_t}$." This is **Tweedie's formula**. Substitute $\nabla\log p_t \approx -\epsilon_\theta/\sqrt{1-\bar\alpha_t}$ and it becomes exactly the $\hat x_0$ that §1.6 computed at every sampling step. So the "predicted clean image" DDPM forms along the way *is* the score-based best guess. It also explains why $\hat x_0$ looks blurry at high noise: it is the average of many plausible images (left panel above).
+
+**DDPM's sampler, rewritten as a step up the score.** Now substitute $\epsilon_\theta = -\sqrt{1-\bar\alpha_t}\,s_\theta$ into the reverse mean of §1.6. The noise term becomes $\frac{\beta_t}{\sqrt{1-\bar\alpha_t}}\epsilon_\theta = -\beta_t\, s_\theta$, so the whole sampling step (§1.7) reads
+
+$$
+x_{t-1} = \frac{1}{\sqrt{\alpha_t}}\Big(x_t + \beta_t\, s_\theta(x_t, t)\Big) + \sigma_t\, z.
+$$
+
+That is: **step up the score** by $\beta_t$, **undo the forward shrink** with $1/\sqrt{\alpha_t}$, and **add a kick**. Compare it with Langevin from §4.3, $x + \eta\,\nabla\log p + \sqrt{2\eta}\,z$. It has the same shape, except that the score being climbed belongs to a noise level that drops every step, so each step sharpens the target a little (coarse to fine, as in the figure). It is also the Euler–Maruyama discretization of the reverse SDE with $\eta_t = 1$. One backward step of size $\Delta$ with $f = -\tfrac12\beta x$ and $g^2 = \beta$ gives $x + \big(\tfrac12\beta x + \beta s\big)\Delta + \sqrt{\beta\Delta}\,z$, and since $1/\sqrt{\alpha_t} = 1/\sqrt{1-\beta_t} \approx 1 + \tfrac12\beta_t$, the two agree to first order (with $\sigma_t^2 = \beta_t$). That answers "where does the SDE fit": **DDPM's ancestral sampler *is* a reverse-SDE sampler, driven by the score.**
 
 ### 4.5 The probability-flow ODE (and where DDIM fits)
 
@@ -485,19 +724,71 @@ $$
 \frac{d x_t}{d t} = f(x_t,t) - \tfrac{1}{2}\,g(t)^2\,\nabla_{x_t}\log p_t(x_t)
 $$
 
-This is the **probability-flow ODE**. Its remarkable property: it produces the **same sequence of marginal distributions $p_t$** as the stochastic reverse SDE — at every noise level the *population* of samples matches — even though each individual trajectory is now smooth and deterministic. (Intuition: the drift of the ODE is engineered so its deterministic transport reproduces the same density evolution the noisy process produced on average. This follows from the Fokker–Planck equation, which we won't derive — see Song et al.) Same destinations in aggregate, no jitter along the way.
+This is the **probability-flow ODE**. Its remarkable property: it produces the **same sequence of marginal distributions $p_t$** as the stochastic reverse SDE — at every noise level the *population* of samples matches — even though each individual trajectory is now smooth and deterministic. Same destinations in aggregate, no jitter along the way.
+
+**Why the marginals match: the ink picture again.** Recall from §4.4 that random kicks of size $g$ change a density exactly as a deterministic outward velocity $-\tfrac12 g^2\nabla\log p_t$ would. So take the *forward* SDE and swap its kicks for that equivalent drift. The particles now move smoothly, but the *cloud* spreads at exactly the same rate as before, because that is what "equivalent" means. The result is $\frac{dx_t}{dt} = f - \tfrac12 g^2\nabla\log p_t$, which is the equation above. (Formally, both the SDE and this ODE give the same Fokker–Planck equation for $p_t$; see Song et al.) Two consequences:
+
+- **It is one equation for both directions.** Integrate it forward in $t$ and it carries data → noise. Integrate it backward and it carries noise → data. Nothing needs re-deriving, because an ODE is reversible (§4.1).
+- **Why the coefficient is $\tfrac12$ and not $\tfrac{1+\eta^2}{2}$.** In the reverse SDE, the extra $\tfrac12\eta^2 g^2$ only existed to cancel the spreading from the reverse kicks. With $\eta = 0$ there are no reverse kicks, so there is nothing to cancel.
+
+An analogy: watch a crowd leave a stadium. You can describe it as individuals each randomly wandering toward the exits (SDE), or as a smooth, orderly stream along fixed lanes (ODE). Any one person's path differs between the two, but an aerial photo of the crowd's *density* at every moment is identical.
+
+![Three panels. (a) A two-peaked 1-D density and a slightly flatter version a moment later, with red arrows below pointing away from each peak. (b) A heatmap of the noisy density over time from noise on the left to data on the right; smooth black ODE paths and jagged orange SDE paths both run through the shaded region and end in the three data modes. (c) Histograms of final samples from both samplers lying on top of the true three-mode data density.](./assets/pf_ode_vs_sde.jpg){ width=100% }
+
+*A real 1-D VP diffusion with an exact (Gaussian-mixture) score, no training. **(a)** Noise flattens a density, and the effect is the same as a deterministic velocity $-\tfrac12 g^2\nabla\log p$ that points away from each peak. That is the whole reason the PF-ODE exists. **(b)** The shaded background is the marginal $p_t$ at each time. From the same starting noise, the **reverse SDE** (orange, DDPM-style) jitters while the **probability-flow ODE** (black) glides, yet both stay within the same shaded density throughout. **(c)** The final samples of both have the same distribution, which matches the data. Same marginals, different individual paths.*
 
 Because it's a deterministic ODE, it can be integrated in **big steps** (§4.1) — so it is fast — and it is **reversible** — so it enables inversion/editing. And here is the punchline for Part 3: **DDIM is a discretization of this probability-flow ODE.** That is precisely why DDIM (i) needs far fewer steps and (ii) is deterministic and invertible — it's the same score field as DDPM, with the noise turned off. So the picture so far: DDPM = follow the score **stochastically** (reverse SDE); DDIM = follow the **same** score **deterministically** (probability-flow ODE).
 
 ### 4.6 Rectified Flow in the same language
 
-Rectified Flow never mentions a score — it learns a **velocity** $v_\theta$ for an ODE (§2.5). But its ODE and DDPM's probability-flow ODE turn out to be the **same kind of object**, because for Gaussian noising paths the velocity and the score are **linearly related**:
+Rectified Flow never mentions a score. It learns a **velocity** $v_\theta$ for an ODE (§2.5). But its ODE and DDPM's probability-flow ODE turn out to be the **same kind of object**, because for Gaussian noising paths the velocity and the score are **linearly related**:
 
 $$
 v_t(x) = a_t\, x + b_t\, \nabla_x \log p_t(x)
 $$
 
-where $a_t, b_t$ are scalar functions fixed by the noise schedule (not learned — see [Sources](#sources) for the exact constants; the point is the *form*). So given the score you can compute the velocity and vice-versa — they carry the **same information in different units**. Rectified Flow's deterministic ODE is therefore just another way to ride the score field from noise to data. (This is the very relation `classifier-guidance-diffusion.md` used to port classifier guidance to flow models.)
+where $a_t, b_t$ are scalars fixed by the noise schedule (not learned). Let's derive them in Rectified Flow's own convention from §2.1, $X_t = (1-t)\,X_0 + t\,X_1$, with $X_0$ noise at $t=0$ and $X_1$ data at $t=1$. The derivation reuses the §4.4 reasoning almost line for line, and it shows *why* the two quantities carry the same information.
+
+**Step 1: RF's noisy distribution is Gaussian once you fix the data point.** Fix a data point $X_1$. Then $X_t = t\,X_1 + (1-t)\,X_0$ with $X_0 \sim \mathcal{N}(0, I)$, which is a Gaussian with mean $t X_1$ and standard deviation $(1-t)$. This is DDPM's closed form (§1.2) with different coefficients: the signal weight is $t$ instead of $\sqrt{\bar\alpha_t}$, and the noise weight is $(1-t)$ instead of $\sqrt{1-\bar\alpha_t}$. The §4.4 steps carry over unchanged. The conditional score is $-\frac{X_t - tX_1}{(1-t)^2} = -\frac{X_0}{1-t}$ (the noise, flipped and rescaled), and averaging over the posterior gives the marginal score:
+
+$$
+\nabla_x \log p_t(x) = -\frac{\mathbb{E}[X_0 \mid X_t = x]}{1-t}
+\qquad\Longleftrightarrow\qquad
+\mathbb{E}[X_0 \mid X_t = x] = -(1-t)\,\nabla_x\log p_t(x).
+$$
+
+So "the best guess of which noise sample I started from" *is* the score, rescaled. This is the RF counterpart of DDPM's $\epsilon_\theta$.
+
+**Step 2: the velocity is "how far I've come, divided by how long it took."** From §2.2, the learned velocity is the average displacement, $v^\star(x,t) = \mathbb{E}[X_1 - X_0 \mid X_t = x]$. Both averages inside are tied together by the line itself. Every pair passing through $x$ at time $t$ satisfies $x = (1-t)X_0 + tX_1$, so averaging gives $x = (1-t)\,\mathbb{E}[X_0\mid x] + t\,\mathbb{E}[X_1\mid x]$. Solve this for $\mathbb{E}[X_1\mid x]$, substitute, and simplify:
+
+$$
+v^\star(x,t) = \mathbb{E}[X_1\mid x] - \mathbb{E}[X_0\mid x] = \frac{x - \mathbb{E}[X_0 \mid x]}{t}.
+$$
+
+This has a nice reading. Along a straight line the speed is constant, so the velocity is "(where I am now − where I think I started) / (time elapsed)." Finally, plug in Step 1 for $\mathbb{E}[X_0\mid x]$:
+
+$$
+v^\star(x,t) = \frac{x + (1-t)\,\nabla_x\log p_t(x)}{t} = \underbrace{\frac{1}{t}}_{a_t}\,x \;+\; \underbrace{\frac{1-t}{t}}_{b_t}\,\nabla_x\log p_t(x).
+$$
+
+These are the explicit constants. The $a_t x$ term says "keep moving away from the origin, where the noise lives," and the $b_t\,\nabla\log p_t$ term says "bend toward where the data is likely."
+
+**Sanity check with a one-point dataset.** Suppose all the "data" is a single point at the origin, $X_1 = 0$. Then $X_t = (1-t)X_0$, so $p_t = \mathcal{N}(0, (1-t)^2 I)$ and its score is $-x/(1-t)^2$. The formula gives $v = \frac{x}{t} - \frac{1-t}{t}\cdot\frac{x}{(1-t)^2} = \frac{x}{t}\big(1 - \frac{1}{1-t}\big) = -\frac{x}{1-t}$. Directly, every particle travels from $X_0$ to $0$ at the constant velocity $-X_0 = -\frac{x}{1-t}$, so the two agree. (I also checked the formula numerically against a brute-force $\mathbb{E}[X_1 - X_0\mid x]$ for a three-component Gaussian mixture, and it matches to machine precision.)
+
+**What this buys us.** The velocity and the score carry the **same information in different units**. With a score network you can compute the velocity, and with an RF network you can read off the score by inverting the formula: $\nabla_x\log p_t = \frac{t\,v_\theta - x}{1-t}$. Rectified Flow's deterministic ODE is therefore just another way to ride the score field from noise to data. (`classifier-guidance-diffusion.md` uses exactly this relation to port classifier guidance to flow models.)
+
+The deeper point is that the two *trainings* are the same trick. DDPM regresses on a per-sample $\epsilon$ and converges to $\mathbb{E}[\epsilon\mid x_t]$. RF regresses on a per-sample $X_1 - X_0$ and converges to $\mathbb{E}[X_1 - X_0\mid X_t]$. Both are averages under the same kind of posterior, "which (noise, data) pairs could pass through this point?" The figure in §4.4 is literally the picture for both. And because the straight-line (or Gaussian) relation pins $\mathbb{E}[X_1\mid x]$ and $\mathbb{E}[X_0\mid x]$ to each other, knowing any one average gives all the others: one network, several readouts. A side-by-side dictionary:
+
+| | DDPM (§1; $t=0$ is data) | Rectified Flow (§2; $t=0$ is noise) |
+|---|---|---|
+| Noisy sample | $x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\epsilon$ | $X_t = t\,X_1 + (1-t)\,X_0$ |
+| Signal / noise weight | $\sqrt{\bar\alpha_t}$ / $\sqrt{1-\bar\alpha_t}$ | $t$ / $1-t$ |
+| Per-sample regression target | $\epsilon$ | $X_1 - X_0$ |
+| What the network converges to | $\mathbb{E}[\epsilon\mid x_t]$ | $\mathbb{E}[X_1 - X_0\mid X_t]$ |
+| Score, read off the network | $-\epsilon_\theta/\sqrt{1-\bar\alpha_t}$ | $(t\,v_\theta - x)/(1-t)$ |
+| Best guess of the clean image | $\hat x_0 = (x_t - \sqrt{1-\bar\alpha_t}\,\epsilon_\theta)/\sqrt{\bar\alpha_t}$ | $\hat X_1 = x + (1-t)\,v_\theta$ |
+
+The last row of the RF column is worth a second look. "Best clean-image guess = current point + remaining time × velocity" is one Euler step all the way to $t=1$. It also shows why a perfectly straight flow can be sampled in **one step** (§2.4): if the velocity never changes along the path, that one big step is exact.
 
 ### 4.7 Two sides of the same coin
 
@@ -527,7 +818,7 @@ $$
 \nabla_{z_t}\log p_t(z_t\mid x) = -\frac{z_t-\alpha_t x}{\sigma_t^2} = -\frac{\epsilon}{\sigma_t}
 $$
 
-using $z_t-\alpha_t x=\sigma_t\epsilon$. Averaging over which $x$ could explain $z_t$ (the marginalization trick, §4.8) turns the true $\epsilon$ into the network's best estimate $\hat\epsilon=\mathbb E[\epsilon\mid z_t]$, so the **marginal score is just the noise prediction rescaled**:
+using $z_t-\alpha_t x=\sigma_t\epsilon$. Averaging over which $x$ could explain $z_t$ (the posterior-averaging argument of §4.4, stated in general in §4.8) turns the true $\epsilon$ into the network's best estimate $\hat\epsilon=\mathbb E[\epsilon\mid z_t]$, so the **marginal score is just the noise prediction rescaled**:
 
 $$
 s(z_t) = \nabla_{z_t}\log p_t(z_t) = -\frac{\hat\epsilon}{\sigma_t}
@@ -653,7 +944,7 @@ There are therefore **two distinct reasons** a diffusion/flow path can look curv
 1. **Aggregate curvature from crossings** (§2.3): even a straight-schedule *conditional* path becomes a curved *marginal* flow because the learned velocity averages over crossing pairs. Reflow attacks this by re-pairing.
 2. **Apparent curvature from coordinates** (here): even the identical model looks curved or straight depending on whether you view $z_t$ or a rescaled $\tilde z_t$ — a change of variables.
 
-So your half-memory was exactly right: **DDPM and flow are related by a change of coordinates (schedule + parameterization + loss weighting), the deterministic samplers coincide, and "curved vs straight" is a statement about the coordinate system, not about two different models.**
+In one sentence: **DDPM and flow are related by a change of coordinates (schedule + parameterization + loss weighting), the deterministic samplers coincide, and "curved vs straight" is a statement about the coordinate system, not about two different models.**
 
 ### 4.8 Flow Matching: the umbrella that names the whole game
 
@@ -665,7 +956,15 @@ $$
 u_t(x) = \mathbb{E}\big[\, u_t(x \mid z)\ \big|\ x_t = x \,\big]
 $$
 
-"the marginal velocity at $x$ is the average of the simple conditional velocities of all data points $z$ that could pass through $x$." (The score obeys the identical averaging.) Because regressing onto the tractable conditional target has the **same gradient** as regressing onto the intractable marginal, training is **simulation-free** — just a regression. This is literally DDPM's denoising score matching (§1.5) and Rectified Flow's displacement regression (§2.2) seen as one principle. Pick the Gaussian path with a variance-preserving schedule and you get diffusion; pick the straight-line schedule and you get Rectified Flow.
+"the marginal velocity at $x$ is the average of the simple conditional velocities of all data points $z$ that could pass through $x$." (The score obeys the identical averaging, which is the derivation in §4.4.)
+
+**Why regressing on the easy target is enough.** We can't compute the left-hand side, but we can sample the per-example target $u_t(x\mid z)$ on the right. Training on the easy target works because of the bias–variance split of a squared error. At any fixed $x$, for any network output $v$,
+
+$$
+\mathbb{E}\big[\,\|v - u_t(x\mid z)\|^2 \,\big|\, x\big] = \|v - u_t(x)\|^2 + \underbrace{\mathbb{E}\big[\,\|u_t(x\mid z) - u_t(x)\|^2 \,\big|\, x\big]}_{\text{spread of the targets; doesn't depend on } v}.
+$$
+
+The second term is the irreducible disagreement between the conflicting targets (the grey arrows in the §4.4 figure), and the network cannot change it. So minimizing the easy loss on the left is *exactly* minimizing the distance to the true marginal $u_t(x)$ (the red arrow). The two losses differ only by a constant, so they have the **same gradient**, and training is **simulation-free**: just a regression, with no ODE solved during training. This is literally DDPM's denoising score matching (§1.5, §4.4) and Rectified Flow's displacement regression (§2.2) seen as one principle. Pick the Gaussian path with a variance-preserving schedule and you get diffusion; pick the straight-line schedule and you get Rectified Flow.
 
 ### 4.9 Recap
 
