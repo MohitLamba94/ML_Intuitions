@@ -534,6 +534,7 @@ This repository contains personal notes and learning material. The goal is to bu
     - [4.4 Intrinsics from the video itself](image_video_to_pointcloud.md#44-intrinsics-from-the-video-itself)
     - [4.5 Many looks at each point](image_video_to_pointcloud.md#45-many-looks-at-each-point)
     - [4.6 The new unknown, and new failure modes](image_video_to_pointcloud.md#46-the-new-unknown-and-new-failure-modes)
+    - [4.7 Gravity alignment: which way is up?](image_video_to_pointcloud.md#47-gravity-alignment-which-way-is-up)
   - [5. The Multi-View Geometry Toolkit](image_video_to_pointcloud.md#5-the-multi-view-geometry-toolkit)
     - [5.1 Correspondences: the same point in two frames](image_video_to_pointcloud.md#51-correspondences-the-same-point-in-two-frames)
     - [5.2 RANSAC: fitting when many matches are wrong](image_video_to_pointcloud.md#52-ransac-fitting-when-many-matches-are-wrong)

@@ -52,6 +52,7 @@ The note assumes linear algebra (matrices, rotations, least squares) and almost 
   - [4.4 Intrinsics from the video itself](#44-intrinsics-from-the-video-itself)
   - [4.5 Many looks at each point](#45-many-looks-at-each-point)
   - [4.6 The new unknown, and new failure modes](#46-the-new-unknown-and-new-failure-modes)
+  - [4.7 Gravity alignment: which way is up?](#47-gravity-alignment-which-way-is-up)
 - [5. The Multi-View Geometry Toolkit](#5-the-multi-view-geometry-toolkit)
   - [5.1 Correspondences: the same point in two frames](#51-correspondences-the-same-point-in-two-frames)
   - [5.2 RANSAC: fitting when many matches are wrong](#52-ransac-fitting-when-many-matches-are-wrong)
@@ -496,6 +497,20 @@ Videos also bring problems a single image doesn't have:
 - **Motion blur, rolling shutter** (the frame's rows are captured at slightly different times), **auto-exposure changes**.
 - **Drift.** Long sequences accumulate small errors ([Section 7](#7-family-b-visual-slam-and-visual-odometry)).
 - **Compute.** Thousands of frames.
+
+### 4.7 Gravity alignment: which way is up?
+
+**Does the first camera become the world frame?** It can. Choosing that frame means putting its center at the origin and using its right, down, and forward directions as the world axes. The cloud and all other camera poses are then expressed in those axes; the first camera's pose would be the identity in that frame. [VGGT](#102-inputs-and-outputs) learns this convention, although its predicted first pose need not be exactly identity. A classical SfM reconstruction such as [COLMAP](#61-incremental-sfm-on-a-video) can start from a well-matched pair elsewhere in the video, so don't assume its world frame is the first chronological frame. Either way, the reference is a choice, not a physical measurement.
+
+Imagine filming a room with your phone tilted sideways in the opening frame. If that frame defines the axes, the reconstructed floor may look tilted in an axis-aligned viewer even if the room was reconstructed correctly. **Orthographic projection removes perspective; it doesn't level the room.** A useful top view needs an axis that points physically up, not an axis inherited from the first camera.
+
+**How do we find up for a real video?**
+
+- **If the recording has synchronized inertial data**, use the gravity direction estimated by the phone's fused sensors or visual-inertial tracker. Transform it into the camera's axes if the sensor and camera use different axes. A plain uploaded MP4 may not include those measurements, and a raw accelerometer reading during motion is not a clean gravity estimate.
+- **If you only have RGB**, estimate up in several well-spaced frames. Doorframes and building edges give clues about which way is vertical; a visible sea horizon gives a clue about what is level. [GeoCalib](https://arxiv.org/abs/2409.06704) is one model that estimates gravity in camera coordinates from a single image. Use each pose's camera-to-world rotation $R_i^\top$ to express its up estimate in the shared frame, then combine the directions that agree. Averaging the estimates *before* rotating them would mix vectors expressed in different camera axes.
+- **Cross-check against the cloud when a level floor is visible.** Fit a plane to points identified as floor and choose the normal that points into the room, not down into the ground. Don't simply choose the largest flat surface: it may be a wall, and a sloping path is not a level floor. If cues are missing or disagree, leave the reconstruction unlevelled and let the user set up manually.
+
+**Rotate the whole reconstruction once.** Find one rotation that maps the estimated up vector to the new world's $+Z$. Apply it to every point, every camera center, and every camera's orientation together. This gives a level top view without changing what each camera saw, the scene's shape, or its scale. Gravity still leaves one free rotation: you can spin the room around its vertical axis without tilting it. For consistent-looking side views, you can choose the first camera's heading projected onto the horizontal plane as a display convention (use another frame if it looks nearly straight up or down). That defines a repeatable **front** for the clip, not necessarily the front of the room.
 
 ---
 
