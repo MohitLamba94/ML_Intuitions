@@ -37,6 +37,7 @@ The note assumes linear algebra (matrices, rotations, least squares) and almost 
   - [2.3 Back-projection: pixel plus depth gives a 3D point](#23-back-projection-pixel-plus-depth-gives-a-3d-point)
   - [2.4 Extrinsics: where the camera is](#24-extrinsics-where-the-camera-is)
   - [2.5 A worked example](#25-a-worked-example)
+  - [2.6 Plücker coordinates for camera conditioning](#26-plücker-coordinates-for-camera-conditioning)
 - [3. One Image to a Colored Point Cloud](#3-one-image-to-a-colored-point-cloud)
   - [3.1 The baseline pipeline, made precise](#31-the-baseline-pipeline-made-precise)
   - [3.2 What a depth network actually outputs: relative vs. metric depth](#32-what-a-depth-network-actually-outputs-relative-vs-metric-depth)
@@ -242,6 +243,32 @@ So the surface seen at that pixel is 1 m to the right, 0.75 m **up** (negative $
 
 Now suppose this is frame $i$ of a video and the camera had moved 0.5 m to the right without rotating. Then $R_i = I$ and the camera center is $\mathbf{C}_i = (0.5, 0, 0)$. From $\mathbf{C} = -R^\top\mathbf{t}$ we get $\mathbf{t}_i = (-0.5, 0, 0)$. The boxed equation gives $\mathbf{X}_w = (1.0 + 0.5,\; -0.75,\; 2.0) = (1.5, -0.75, 2.0)$. The point is 1.5 m right of where the camera *started*, as expected.
 
+### 2.6 Plücker coordinates for camera conditioning
+
+Suppose you're giving a video model a **desired camera trajectory**. You could give it one pose matrix per frame. But the model has to produce an entire image: the top-left patch and the center patch look along different rays, even though they share the same camera pose. A **ray map** puts that geometry where the model needs it: alongside each image location. Plücker coordinates are one way to write down those rays. They're coordinates for **lines in 3D**, not a new coordinate system for points.
+
+**Start with the same ray as in back-projection.** For pixel $(u,v)$, take the camera-frame ray $K^{-1}[u,v,1]^\top$ from [Section 2.3](#23-back-projection-pixel-plus-depth-gives-a-3d-point). Rotate it into the world with $R^\top$ and divide by its length. This gives the unit viewing direction $\mathbf{d}$:
+
+$$
+\mathbf{d} =
+\frac{R^\top K^{-1}[u,v,1]^\top}{\big\lVert R^\top K^{-1}[u,v,1]^\top \big\rVert}.
+$$
+
+This says **which way** the pixel looks. It doesn't say **which line** it looks along: two cameras can look in the same direction from different positions. We know one point on this line, the camera center $\mathbf{C}=-R^\top\mathbf{t}$. Instead of storing that point, Plücker coordinates store the line's **moment** $\mathbf{m}$:
+
+$$
+\mathbf{m} = \mathbf{C} \times \mathbf{d},
+\qquad \text{Plücker coordinates} = (\mathbf{m},\mathbf{d}).
+$$
+
+The cross product drops the part of $\mathbf{C}$ that lies along $\mathbf{d}$. If you choose a different point $\mathbf{C}+a\mathbf{d}$ on the same line, where $a$ is any signed distance along the line, the moment stays the same: the extra term is $a(\mathbf{d}\times\mathbf{d})=\mathbf{0}$. With a unit direction, the length of $\mathbf{m}$ is the line's shortest distance from the world origin. Its direction, together with $\mathbf{d}$, tells you which side the line is on. One pair describes the **oriented line**, not exactly where the camera starts on that line. In a pinhole camera, the full set of pixel lines still locates the camera center: that's where they meet.
+
+**A concrete example.** Put the first camera at the world origin, looking forward along $+Z$. Its center pixel has $\mathbf{d}=(0,0,1)$ and $\mathbf{m}=\mathbf{0}$. Slide the camera 0.5 m right without turning: the center pixel still has $\mathbf{d}=(0,0,1)$, but its moment is now $(0,-0.5,0)$. Same direction, different line. Move straight forward instead and the *center pixel's* line doesn't change at all, but the off-center lines do. That's why you want the map, not just one ray.
+
+**Why not just pass the pose matrices?** You can. [MotionCtrl](https://arxiv.org/html/2312.03641v2) feeds the per-frame rotation and translation to its temporal blocks. It's compact, but the network has to combine that global pose with the pixel location and intrinsics (whether supplied separately or assumed fixed) to work out where each pixel looks. [CameraCtrl](https://arxiv.org/html/2404.02101v1) does that conversion up front. It makes a six-channel ray map for each frame and encodes those maps into features the video model can use at corresponding spatial locations. A change in focal length shows up directly: off-center rays fan out for a wider lens, even if the pose matrix hasn't changed.
+
+The benefit is **spatial alignment, not extra information**. A ray map is computed from $K$, $R$, and $\mathbf{t}$; it contains no depth or scene geometry. You could also give each pixel $(\mathbf{C},\mathbf{d})$: that has the same spatial alignment, but repeats the camera center and picks a specific starting point instead of describing the line itself. Plücker is a useful choice, not a requirement. Dense maps cost more to store than pose matrices, and their moments depend on the chosen world origin and translation units. Use one shared reference frame and scale for the clip, and use intrinsics that match the image grid after any crop or resize.
+
 ---
 
 ## 3. One Image to a Colored Point Cloud
@@ -441,6 +468,10 @@ Rotating or translating the whole world doesn't change the images either. Togeth
 | **GPS / LiDAR** | External metric measurements. |
 
 So the precise answer is: **a video resolves the *inconsistency* of scale across frames, but not the *absolute* scale**. Absolute scale needs one extra cue, and a metric depth model is the cheapest one.
+
+**Scoring a camera trajectory: align first, then compare.** If you have a known camera path, don't compare its coordinates directly to the estimated ones. The same path could be drawn in a different coordinate system or in different units. First fit **one** rotation, translation, and scale for the whole estimated path using matching frames. Then measure how far apart the camera centers are and how much the camera orientations differ. That scale is supplied by the reference for scoring; the video did not recover it.
+
+**A straight path is a trap for position-only alignment.** Imagine the camera centers are beads on a skewer. Twist the whole reconstruction around the skewer: the beads stay put, but the cameras turn with it. So even a perfect position match doesn't tell you how to align their orientations. One option is to use the first matched camera's full orientation to fix the twist, then score orientation errors on later frames. This is a limitation of the comparison, not evidence that the reconstruction failed.
 
 ### 4.4 Intrinsics from the video itself
 

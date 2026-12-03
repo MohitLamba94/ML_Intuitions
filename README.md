@@ -519,6 +519,7 @@ This repository contains personal notes and learning material. The goal is to bu
     - [2.3 Back-projection: pixel plus depth gives a 3D point](image_video_to_pointcloud.md#23-back-projection-pixel-plus-depth-gives-a-3d-point)
     - [2.4 Extrinsics: where the camera is](image_video_to_pointcloud.md#24-extrinsics-where-the-camera-is)
     - [2.5 A worked example](image_video_to_pointcloud.md#25-a-worked-example)
+    - [2.6 Plücker coordinates for camera conditioning](image_video_to_pointcloud.md#26-plücker-coordinates-for-camera-conditioning)
   - [3. One Image to a Colored Point Cloud](image_video_to_pointcloud.md#3-one-image-to-a-colored-point-cloud)
     - [3.1 The baseline pipeline, made precise](image_video_to_pointcloud.md#31-the-baseline-pipeline-made-precise)
     - [3.2 What a depth network actually outputs: relative vs. metric depth](image_video_to_pointcloud.md#32-what-a-depth-network-actually-outputs-relative-vs-metric-depth)
